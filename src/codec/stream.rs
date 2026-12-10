@@ -1,4 +1,4 @@
-use crate::packet::QuatPacket;
+use crate::codec::packet::QuatPacket;
 use std::collections::VecDeque;
 use std::convert::TryInto;
 

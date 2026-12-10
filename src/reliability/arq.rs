@@ -1,6 +1,6 @@
-use crate::errors::NetworkError;
-use crate::fec::QuatFecEncoder;
-use crate::quat::QuatBuffer;
+use crate::runtime::errors::NetworkError;
+use crate::reliability::fec::QuatFecEncoder;
+use crate::codec::quat::QuatBuffer;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -61,6 +61,20 @@ impl ReliableArqEngine {
 
         frame
     }
+
+    // Inside ReliableArqEngine::collect_retransmissions_with_telemetry
+pub fn collect_retransmissions_with_telemetry(
+    &mut self,
+    telemetry: Option<&crate::runtime::observability::ExtendedTelemetry>,
+) -> Result<Vec<ArqFrame>, NetworkError> {
+    let frames = self.collect_retransmissions()?;
+    if let Some(ext) = telemetry {
+        for _ in &frames {
+            ext.record_retransmission();
+        }
+    }
+    Ok(frames)
+}
 
     /// Marks a sequence number as acknowledged and removes it from pending retries.
     pub fn on_ack(&mut self, seq: u32) -> bool {

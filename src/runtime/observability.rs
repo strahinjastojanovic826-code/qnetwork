@@ -1,4 +1,4 @@
-use crate::metrics::MetricsSnapshot;
+use crate::runtime::metrics::MetricsSnapshot;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Default)]
@@ -48,6 +48,24 @@ impl ExtendedTelemetry {
         self.last_rtt_us.store(rtt_us, Ordering::Relaxed);
         self.total_rtt_us.fetch_add(rtt_us, Ordering::Relaxed);
         self.rtt_samples.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records an RTT sample in microseconds using saturating arithmetic.
+    pub fn record_rtt_micros_checked(&self, rtt_us: u64) {
+        self.last_rtt_us.store(rtt_us, Ordering::Relaxed);
+        let prev_total = self.total_rtt_us.load(Ordering::Relaxed);
+        let next_total = prev_total.saturating_add(rtt_us);
+        self.total_rtt_us.store(next_total, Ordering::Relaxed);
+        self.rtt_samples.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records a buffer pool acquisition result (`hit = true` when reused from pool).
+    pub fn record_pool_access(&self, hit: bool) {
+        if hit {
+            self.record_pool_hit();
+        } else {
+            self.record_pool_miss();
+        }
     }
 
     pub fn report(&self, base: MetricsSnapshot) -> TelemetryReport {

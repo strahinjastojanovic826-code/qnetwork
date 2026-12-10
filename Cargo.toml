@@ -1,6 +1,6 @@
 [package]
 name = "qnetwork"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 authors = ["Strale <strahinjastojanovic826@gmail.com>"]
 description = "A quaternary (2-bit) network protocol library with FEC, stream decoding, and packet framing."
@@ -14,3 +14,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+proptest = "1"

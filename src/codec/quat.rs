@@ -1,4 +1,4 @@
-use crate::errors::NetworkError;
+use crate::runtime::errors::NetworkError;
 use std::convert::TryFrom;
 use std::ops::{Deref, DerefMut};
 
@@ -139,49 +139,64 @@ impl QuatBuffer {
         (cd0 << 3) | (cd1 << 2) | (cd2 << 1) | cd3
     }
 
-    pub fn compress_rle(&self) -> Vec<u8> {
-        let mut compressed = Vec::new();
-        if self.quats.is_empty() {
-            return compressed;
-        }
-
-        let mut current_quat = self.quats[0];
-        let mut count: u8 = 0;
-
-        for &q in &self.quats {
-            if q == current_quat && count < 255 {
-                count += 1;
-            } else {
-                compressed.push(current_quat as u8);
-                compressed.push(count);
-                current_quat = q;
-                count = 1;
-            }
-        }
-        compressed.push(current_quat as u8);
-        compressed.push(count);
-
-        compressed
+    /// Compresses quaternary values using Run-Length Encoding (`[quat_u8, count_u8]`).
+pub fn compress_rle(&self) -> Vec<u8> {
+    if self.quats.is_empty() {
+        return Vec::new();
     }
 
-    pub fn decompress_rle(data: &[u8]) -> Result<Self, NetworkError> {
-        if data.len() % 2 != 0 {
+    let mut compressed = Vec::with_capacity(self.quats.len().saturating_mul(2).min(4096));
+    let mut current_quat = self.quats[0];
+    let mut count: u8 = 1;
+
+    for &q in &self.quats[1..] {
+        if q == current_quat && count < u8::MAX {
+            count += 1;
+        } else {
+            compressed.push(current_quat as u8);
+            compressed.push(count);
+            current_quat = q;
+            count = 1;
+        }
+    }
+
+    compressed.push(current_quat as u8);
+    compressed.push(count);
+    compressed
+}
+
+/// Decompresses an RLE byte stream into a `QuatBuffer` with strict bounds checks.
+pub fn decompress_rle(data: &[u8]) -> Result<Self, NetworkError> {
+    if data.is_empty() {
+        return Ok(Self::new());
+    }
+    if data.len() % 2 != 0 {
+        return Err(NetworkError::InvalidRleStream);
+    }
+
+    let mut total_quats: usize = 0;
+    for chunk in data.chunks_exact(2) {
+        let count = chunk[1] as usize;
+        if count == 0 {
             return Err(NetworkError::InvalidRleStream);
         }
-
-        let total_quats: usize = data.chunks_exact(2).map(|c| c[1] as usize).sum();
-        let mut buf = QuatBuffer::with_capacity(total_quats);
-
-        for chunk in data.chunks_exact(2) {
-            let quat = Quat::try_from(chunk[0])?;
-            let count = chunk[1];
-            for _ in 0..count {
-                buf.push(quat);
-            }
-        }
-
-        Ok(buf)
+        total_quats = total_quats
+            .checked_add(count)
+            .ok_or(NetworkError::OverflowPayloadCalculation)?;
     }
+
+    let mut buf = QuatBuffer::with_capacity(total_quats);
+    for chunk in data.chunks_exact(2) {
+        let quat = Quat::try_from(chunk[0])?;
+        let count = chunk[1];
+        for _ in 0..count {
+            buf.push(quat);
+        }
+    }
+
+    Ok(buf)
+}
+
 }
 
 impl Deref for QuatBuffer {
@@ -194,5 +209,37 @@ impl Deref for QuatBuffer {
 impl DerefMut for QuatBuffer {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.quats
+    }
+}
+
+impl AsRef<[Quat]> for QuatBuffer {
+    fn as_ref(&self) -> &[Quat] {
+        &self.quats
+    }
+}
+
+impl AsMut<[Quat]> for QuatBuffer {
+    fn as_mut(&mut self) -> &mut [Quat] {
+        &mut self.quats
+    }
+}
+
+impl From<Vec<Quat>> for QuatBuffer {
+    fn from(quats: Vec<Quat>) -> Self {
+        Self { quats }
+    }
+}
+
+impl From<QuatBuffer> for Vec<Quat> {
+    fn from(buf: QuatBuffer) -> Self {
+        buf.quats
+    }
+}
+
+impl FromIterator<Quat> for QuatBuffer {
+    fn from_iter<T: IntoIterator<Item = Quat>>(iter: T) -> Self {
+        Self {
+            quats: iter.into_iter().collect(),
+        }
     }
 }

@@ -1,6 +1,6 @@
-use crate::errors::NetworkError;
-use crate::packet::QuatPacket;
-use crate::stream::StreamDecoder;
+use crate::runtime::errors::NetworkError;
+use crate::codec::packet::QuatPacket;
+use crate::codec::stream::StreamDecoder;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
@@ -51,6 +51,41 @@ impl QuatSocket {
         }
         Ok(self.decoder.feed(&buf[..bytes_read]))
     }
+
+    // Inside QuatSocket::send(&mut self, packet: &QuatPacket, metrics: Option<&NetworkMetrics>)
+pub fn send_with_metrics(
+    &mut self,
+    packet: &QuatPacket,
+    metrics: Option<&crate::runtime::metrics::NetworkMetrics>,
+) -> Result<(), NetworkError> {
+    let wire_bytes = packet.serialize();
+    self.stream.write_all(&wire_bytes)?;
+    self.stream.flush()?;
+    if let Some(m) = metrics {
+        m.record_sent_packet(packet.payload.len() as u64);
+    }
+    Ok(())
+}
+
+// Inside QuatSocket::receive_with_metrics(&mut self, metrics: Option<&NetworkMetrics>)
+pub fn receive_with_metrics(
+    &mut self,
+    metrics: Option<&crate::runtime::metrics::NetworkMetrics>,
+) -> Result<Vec<QuatPacket>, NetworkError> {
+    let mut buf = [0u8; 1024];
+    let bytes_read = self.stream.read(&mut buf)?;
+    if bytes_read == 0 {
+        return Err(NetworkError::ConnectionClosed);
+    }
+    let packets = self.decoder.feed(&buf[..bytes_read]);
+    if let Some(m) = metrics {
+        for pkt in &packets {
+            m.record_received_packet(pkt.payload.len() as u64);
+        }
+    }
+    Ok(packets)
+}
+
 }
 
 pub struct QuatUdpSocket {

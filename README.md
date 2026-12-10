@@ -27,6 +27,22 @@
 * **Backpressure & Async Pool Helpers (`bounded_command_channel`, `SharedBufferPool`)**: Bounded Tokio command channels to prevent unbounded memory growth under load alongside reusable pooled buffers.
 * **Extended Telemetry & Prometheus Export (`ExtendedTelemetry`)**: Atomic tracking of retransmissions, dropped packets, buffer pool hits/misses, and RTT microseconds with Prometheus/OpenMetrics text export.
 * **Hardened C ABI (`QNetStatus`, `qnet_handle_*`)**: Panic-safe `extern "C"` handle lifecycle with explicit status codes, null/capacity checks, and C/C++/Python (`ctypes`) interoperability.
+* **Ergonomic Standard Traits**: Idiomatic `Default`, `AsRef`/`AsMut`, `From`/`TryFrom`, and `FromIterator` implementations on core quaternary buffers, packets, channels, and modes.
+* **Property-Based & Practical Examples**: `proptest` invariants covering round-trips, stream chunking, GF(4) identities, and malformed inputs, paired with standalone runnable examples in `examples/`.
+* **Strict Bounds & CRC Enforcement**: Explicit checks against zero-length RLE runs, integer overflow, and corrupted CRC32 trailers during safe frame parsing.
+
+---
+
+## Safety & FFI Usage
+
+`qnetwork` exposes `extern "C"` functions (`src/ffi.rs`) for managing quaternary buffers (`QuatBuffer`) and handles (`QNetQuathHandle`) across language boundaries (such as C or Python) and packing/unpacking byte streams.
+
+### Caller Responsibilities
+- **Pointers & lifetimes:** Pass valid, non-null, properly aligned pointers to initialized buffers/handles, avoid dangling pointers or double frees, and respect borrow/lifetime rules while handles or buffers are in use.
+- **Output buffers & lengths:** Ensure `out_buf` is non-null and has at least `out_capacity` writable bytes when packing, and that `packed_ptr` is non-null and valid for `packed_len` readable bytes when `packed_len > 0` during unpacking.
+- **Unwinding & status codes:** FFI entry points wrap panic-prone work in `catch_unwind` and return status codes (`QNetStatus` or legacy integer codes), but callers must still uphold pointer validity and ownership invariants.
+
+For module-level `unsafe` contracts and invariants, see [SAFETY.md](SAFETY.md).
 
 ---
 
@@ -43,32 +59,70 @@ For commercial licensing, contact: **strahinjastojanovic826@gmail.com**
 
 ## Benchmark
 
-| Test / Benchmark Name | Status | Time (us) | Scale / Notes |
-| :--- | :---: | :---: | :--- |
-| `test_fec_error_correction`[cite: 41] | `ok`[cite: 41] | `2`[cite: 41] | Single-bit FEC error correction[cite: 24, 41] |
-| `test_rle_compression_roundtrip`[cite: 41] | `ok`[cite: 42] | `5`[cite: 41] | RLE compression & decompression roundtrip[cite: 25, 41] |
-| `test_quat_serde_u32`[cite: 41] | `ok`[cite: 42] | `9`[cite: 41] | `u32` quaternary serialization & deserialization[cite: 24, 41] |
-| `test_stream_decoder`[cite: 41] | `ok`[cite: 42] | `10`[cite: 41] | Stream framing & packet reconstruction[cite: 24, 41] |
-| `Advanced GF(4) FEC Block Check` (`test_fec_gf4`)[cite: 41, 42] | `ok`[cite: 42] | `15`[cite: 41] | GF(4) FEC block encode & error check[cite: 28, 41] |
-| `test_observability_prometheus_export`[cite: 41] | `ok`[cite: 42] | `19`[cite: 41] | Extended telemetry & Prometheus text export[cite: 41] |
-| `Industrial Metrics & Observability` (`test_metrics`)[cite: 41, 42] | `ok`[cite: 42] | `0`[cite: 41] | Atomic counters & snapshot read (< 1 us)[cite: 28, 29, 41] |
-| `test_gf4_arithmetic_and_parity`[cite: 41] | `ok`[cite: 42] | `361`[cite: 41] | GF(4) field arithmetic, inverse & block parity[cite: 41] |
-| `Zero-Copy Parsing` (`test_zero_copy`)[cite: 41, 42] | `ok`[cite: 42] | `570`[cite: 41] | `5k ops` zero-copy frame parsing[cite: 28, 41] |
-| `test_hardening_frame_bounds`[cite: 41] | `ok`[cite: 42] | `744`[cite: 41] | `10k ops` safe bounds & overflow validation[cite: 41] |
-| `BufferPool Acquisition` (`test_buffer_pool`)[cite: 41, 42] | `ok`[cite: 42] | `1349`[cite: 41] | `10k ops` pooled buffer acquisition[cite: 28, 41] |
-| `test_c_abi_handle_lifecycle`[cite: 41] | `ok`[cite: 42] | `1367`[cite: 41] | `1k ops` C ABI handle create/push/pack/unpack/free[cite: 41] |
-| `test_async_backpressure_and_pool`[cite: 41] | `ok`[cite: 42] | `1423`[cite: 41] | Bounded async channel backpressure & pool[cite: 41] |
-| `test_arq_fec_retransmission`[cite: 41] | `ok`[cite: 42] | `2288`[cite: 41] | ARQ sequence tracking, FEC & retransmission[cite: 41] |
-| `test_stress_million_quats_fec_and_packet`[cite: 42] | `ok`[cite: 42] | `59218` (`59.22 ms`)[cite: 42] | `1,000,000` quats serialization & deserialization stress test[cite: 25, 42] |
-| `test_socket_loopback_communication`[cite: 42] | `ok`[cite: 42] | — | Socket loopback test[cite: 27, 42] |
+| Benchmark / Test | Time | Operations / Notes | Status |
+| :--- | :--- | :--- | :--- |
+| Advanced GF(4) FEC Block Check | `22 us` | Benchmark | `ok` |
+| `test_fec_error_correction` | `2 us` | Benchmark | `ok` |
+| `test_ergonomic_traits_and_ffi_safety` | `746 us` | Benchmark | `ok` |
+| `test_metrics_and_telemetry_hooks` | `73 us` | Benchmark | `ok` |
+| `test_hardening_frame_bounds` | `709 us` | `10k ops` | `ok` |
+| `test_gf4_arithmetic_and_parity` | `324 us` | Benchmark | `ok` |
+| `test_async_backpressure_and_pool` | `1034 us` | Benchmark | `ok` |
+| StreamDecoder Processing | `676 us` | `100 packets` — Decoded 100/100 packets successfully | `PASSED` |
+| QuatMux Frame Unpacking & Mode Check | `17 us` | Result matches expected Priority/Rle mode: true | `PASSED` |
+| Error Handling (Corrupted Checksum) | `1 us` | Caught expected error: Some(ChecksumMismatch) | `PASSED` |
+| `test_c_abi_handle_lifecycle` | `1683 us` | `1k ops` | `ok` |
+| BufferPool Acquisition | `1673 us` | `10k ops` | `ok` |
+| `test_arq_fec_retransmission` | `2203 us` | Benchmark | `ok` |
+| Industrial Metrics & Observability | `0 us` | Benchmark | `ok` |
+| `test_mux_fec_and_rle_roundtrip` | `64 us` | Benchmark | `ok` |
+| `test_hardening_crc_verification` | `3010 us` | `5k ops` | `ok` |
+| `test_observability_prometheus_export` | `18 us` | Benchmark | `ok` |
+| `test_quat_serde_u32` | `2 us` | Benchmark | `ok` |
+| `test_rle_compression_roundtrip` | `15 us` | Benchmark | `ok` |
+| `test_rle_zero_count_and_empty_bounds` | `1 us` | Benchmark | `ok` |
+| `test_stream_decoder` | `16 us` | Benchmark | `ok` |
+| Zero-Copy Parsing | `601 us` | `5k ops` | `ok` |
+| `test_stress_million_quats_fec_and_packet` | `92958 us` (`92.96 ms`) | Stress benchmark | `ok` |
 
 ### Integration Suite Report (`run_full_qnetwork_suite_with_report`)
 
 | Integration Test Name | Status | Time (us) | Details |
 | :--- | :---: | :---: | :--- |
-| `StreamDecoder Processing (100 Packets)`[cite: 41, 42] | `PASSED`[cite: 41, 42] | `486`[cite: 41, 42] | Decoded 100/100 packets successfully[cite: 41, 42] |
-| `QuatMux Frame Unpacking & Mode Check`[cite: 41, 42] | `PASSED`[cite: 41, 42] | `9`[cite: 41, 42] | Result matches expected Priority/Rle mode: `true`[cite: 41, 42] |
-| `Error Handling (Corrupted Checksum)`[cite: 41, 42] | `PASSED`[cite: 41, 42] | `0`[cite: 41, 42] | Caught expected error: `Some(ChecksumMismatch)`[cite: 41, 42] |
+| `StreamDecoder Processing (100 Packets)` | `PASSED` | `486` | Decoded 100/100 packets successfully |
+| `QuatMux Frame Unpacking & Mode Check` | `PASSED`| `9` | Result matches expected Priority/Rle mode: `true` |
+| `Error Handling (Corrupted Checksum)` | `PASSED` | `0` | Caught expected error: `Some(ChecksumMismatch)` |
+
+# With release:
+
+| Benchmark / Test | Time (`us`) | Status / Notes |
+| :--- | :---: | :--- |
+| `test_fec_error_correction` | `6` | `[BENCHMARK]` / `ok` (`test_fec_error_correction_benchmark`) |
+| Advanced GF(4) FEC Block Check | `0` | `[BENCHMARK]` |
+| BufferPool Acquisition (10k ops) | `231` | `[BENCHMARK]` / `ok` (`test_buffer_pool_benchmark`) |
+| StreamDecoder Processing (100 Packets) | `92` | `PASSED` — Decoded 100/100 packets successfully |
+| QuatMux Frame Unpacking & Mode Check | `1` | `PASSED` — Result matches expected Priority/Rle mode: true |
+| Error Handling (Corrupted Checksum) | `0` | `PASSED` — Caught expected error: Some(ChecksumMismatch) |
+| `test_async_backpressure_and_pool` | `561` | `[BENCHMARK]` / `ok` (`test_async_backpressure_and_pool_benchmark`) |
+| `test_gf4_arithmetic_and_parity` | `35` | `[BENCHMARK]` / `ok` (`test_gf4_arithmetic_and_parity_benchmark`) |
+| `test_ergonomic_traits_and_ffi_safety` | `201` | `[BENCHMARK]` / `ok` (`test_ergonomic_traits_and_ffi_safety_benchmark`) |
+| `test_hardening_crc_verification` (5k ops) | `34` | `[BENCHMARK]` / `ok` (`test_hardening_crc_verification_benchmark`) |
+| `test_hardening_frame_bounds` (10k ops) | `0` | `[BENCHMARK]` / `ok` (`test_hardening_frame_bounds_benchmark`) |
+| `test_metrics_and_telemetry_hooks` | `13` | `[BENCHMARK]` / `ok` (`test_metrics_and_telemetry_hooks_benchmark`) |
+| `test_c_abi_handle_lifecycle` (1k ops) | `316` | `[BENCHMARK]` / `ok` (`test_c_abi_handle_lifecycle_benchmark`) |
+| `test_fec_gf4_benchmark` | — | `ok` (`test_fec_gf4_benchmark`) |
+| Industrial Metrics & Observability | `0` | `[BENCHMARK]` / `ok` (`test_metrics_benchmark`) |
+| `test_arq_fec_retransmission` | `2040` | `[BENCHMARK]` / `ok` (`test_arq_fec_retransmission_benchmark`) |
+| `test_mux_fec_and_rle_roundtrip` | `8` | `[BENCHMARK]` / `ok` (`test_mux_fec_and_rle_roundtrip_benchmark`) |
+| `run_full_qnetwork_suite_with_report` | — | `ok` (`test_run_full_qnetwork_suite_with_report`) |
+| `test_observability_prometheus_export` | `3` | `[BENCHMARK]` / `ok` (`test_observability_prometheus_export_benchmark`) |
+| `test_quat_serde_u32` | `0` | `[BENCHMARK]` / `ok` (`test_quat_serde_u32_benchmark`) |
+| `test_rle_compression_roundtrip` | `2` | `[BENCHMARK]` / `ok` (`test_rle_compression_roundtrip_benchmark`) |
+| `test_rle_zero_count_and_empty_bounds` | `0` | `[BENCHMARK]` / `ok` (`test_rle_zero_count_and_empty_bounds_benchmark`) |
+| `test_stream_decoder` | `1` | `[BENCHMARK]` / `ok` (`test_stream_decoder_benchmark`) |
+| Zero-Copy Parsing (5k ops) | `0` | `[BENCHMARK]` / `ok` (`test_zero_copy_benchmark`) |
+| `test_socket_loopback_communication` | — | `ok` (`test_socket_loopback_communication`) |
+| `test_stress_million_quats_fec_and_packet` | `7749` (`7.75 ms`) | `[BENCHMARK]` / `ok` (`test_stress_million_quats_fec_and_packet_benchmark`) |
 
 ---
 
@@ -78,6 +132,68 @@ Feedback, bug reports, and feature requests are very welcome!
 
 * **Bug reports & Feature suggestions**: Please open an issue on the GitHub Issues tab.
 * **Code contributions**: Feel free to fork the repository and submit a Pull Request.
+
+---
+
+## Examples
+
+Run any of the examples below using Cargo:
+
+```bash
+cargo run --example <example_name>
+```
+
+### 1. Quaternary Packing & Q4 Wire Frame (`basic_quat_packing`)
+
+Demonstrates converting a `u32` value into quaternary (`Q0`–`Q3`) values, packing quats into bytes, serializing a `Q4` wire frame with CRC, and verifying safe frame bounds and round-trip integrity.
+
+```bash
+cargo run --example basic_quat_packing
+```
+
+**Key highlights from output:**
+- Converts `0x1B27A40C` (`u32`) into 16 quats (`00=Q0`, `01=Q1`, `10=Q2`, `11=Q3`) and displays the first 8 quats (`[Q0, Q1, Q2, Q3, Q0, Q2, Q1, Q3]`).
+- Packs 16 quats into 4 bytes (75.0% savings compared to 1 byte/quat = 16 bytes).
+- Serializes a 14-byte `Q4` frame (`'Q4'` header + length + payload + CRC32) and verifies frame check (`quat_count=16`, `payload_bytes=4`, `crc32=0xDFA63661`) and round-trip restoration (`0x1B27A40C`).
+
+### 2. Mux Channels, RLE Compression & GF(4) FEC (`mux_rle_fec`)
+
+Demonstrates creating a `QuatBuffer`, compressing with RLE, checking GF(4) parity, and multiplexing frames across channels with different modes.
+
+```bash
+cargo run --example mux_rle_fec
+```
+
+**Key highlights from output:**
+- Creates a `QuatBuffer` with 44 quats and RLE-compresses them into 6 `[quat, count]` pairs (12 bytes), decompressing back to 44 quats.
+- Runs GF(4) check (`Q2 * Q3 = Q1`, block parity quat `Q1`, encoded length `45`).
+- Verifies multiplexed frames across `Control` (`Raw`, 22 wire bytes), `Priority` (`RleCompressed`, 23 wire bytes), and `Data` (`Fec`, 22 wire bytes), each unpacking 44 quats.
+
+### 3. Fragmented Byte Stream & StreamDecoder (`stream_framing`)
+
+Demonstrates serializing multiple packets into a byte stream with leading noise bytes, feeding it in small 3-byte chunks into `StreamDecoder`, and reassembling packets cleanly.
+
+```bash
+cargo run --example stream_framing
+```
+
+**Key highlights from output:**
+- Prepares 3 packets (4, 6, and 8 quats -> 11, 12, and 12 serialized wire bytes) and prepends 4 noise bytes (total stream size: 39 bytes).
+- Feeds 3-byte chunks into the decoder, buffering partial data until complete packets are decoded (at chunks #5, #9, and #13).
+- Verifies all 3 reassembled packets match their expected quat sequences.
+
+### 4. BufferPool, Metrics & Prometheus Telemetry (`telemetry_and_pool`)
+
+Demonstrates `BufferPool` allocation/hit-miss behavior, `NetworkMetrics` and `ExtendedTelemetry` tracking, error/packet counters, and exporting metrics in Prometheus exposition format.
+
+```bash
+cargo run --example telemetry_and_pool
+```
+
+**Key highlights from output:**
+- Initializes `BufferPool` (`initial capacity=4`, `buffer_size=256`), `NetworkMetrics`, and `ExtendedTelemetry`, running 5 iterations (`rtt_us` from `150` to `750`, `total_quats_sent` up to `80`, with `pool_hit_expected=false` on iteration #5).
+- Records 1 CRC mismatch and 1 dropped packet event (`packets_sent=5`, `packets_received=5`, `errors=2`, `pool_hits=9`, `pool_misses=1`, `last_rtt_us=750`, `avg_rtt_us=450`).
+- Outputs Prometheus counter and gauge metrics (`qnetwork_quats_sent_total`, `qnetwork_quats_received_total`, `qnetwork_packets_sent_total`, `qnetwork_packets_received_total`, `qnetwork_errors_total`, `qnetwork_crc_mismatches_total`, `qnetwork_retransmissions_total`, `qnetwork_dropped_packets_total`, `qnetwork_pool_hits_total`, `qnetwork_pool_misses_total`, `qnetwork_rtt_last_microseconds`, `qnetwork_rtt_avg_microseconds`).
 
 ---
 
@@ -94,6 +210,75 @@ Each serialized packet follows a strict frame format:
 
 ---
 
+# Project Structure
+
+```text
+qnetwork/
+├── Cargo.toml
+├── README.md
+├── SAFETY.md
+├── src/
+│   ├── lib.rs
+│   ├── ffi.rs
+│   ├── codec/
+│   │   ├── quat.rs
+│   │   ├── serde.rs
+│   │   ├── packet.rs
+│   │   ├── stream.rs
+│   │   ├── gf4.rs
+│   │   └── mux.rs
+│   ├── reliability/
+│   │   ├── fec.rs
+│   │   ├── arq.rs
+│   │   └── reliable.rs
+│   ├── transport/
+│   │   ├── socket.rs
+│   │   ├── manager.rs
+│   │   └── async_ext.rs
+│   └── runtime/
+│       ├── errors.rs
+│       ├── pool.rs
+│       ├── hardening.rs
+│       ├── metrics.rs
+│       └── observability.rs
+├── tests/
+│   └── prop.rs
+└── examples/
+    ├── basic_quat_packing.rs
+    ├── mux_rle_fec.rs
+    ├── stream_framing.rs
+    └── telemetry_and_pool.rs
+```
+
+## What Each File Does
+
+* **`Cargo.toml`**: Defines the Rust crate manifest, dependencies (`tokio`), dev-dependencies (`proptest`), and test/example targets.
+* **`README.md`**: Provides the main `qnetwork` documentation, feature overview, usage snippets, FFI notes, and licensing info.
+* **`SAFETY.md`**: Documents safety requirements, contracts, and invariants for `unsafe` blocks, raw pointers, and the C ABI (`ffi.rs` and `pool.rs`).
+* **`src/lib.rs`**: Serves as the crate root wiring submodules together, along with integration tests and timing benchmarks (`#[test]` + `Instant`).
+* **`src/ffi.rs`**: Exposes the C/Python-compatible FFI layer (`extern "C"`), `QNetStatus` codes, `catch_unwind` panic guards, and handle functions (`qnet_handle_*`) for quaternary buffers.
+* **`src/codec/quat.rs`**: Defines the quaternary `Quat` type (`Q0..=Q3` as 2-bit values), `QuatBuffer`, byte packing/unpacking (`pack`/`unpack`), RLE compression/decompression, and `Deref`/`DerefMut` traits.
+* **`src/codec/serde.rs`**: Defines the `QuatSerde` trait for converting values to and from quaternary buffers (such as `u32` to 16 quats and back).
+* **`src/codec/packet.rs`**: Defines `QuatPacket` (`Q4` frame serialization with length and CRC32/checksum, deserialization, and parity packets) and zero-copy `QuatPacketRef`.
+* **`src/codec/stream.rs`**: Implements `StreamDecoder` backed by a `VecDeque<u8>` buffer to reassemble `Q4` packets from fragmented byte streams and skip non-header bytes.
+* **`src/codec/gf4.rs`**: Implements `GF(4)` finite-field arithmetic (`Gf4` addition, multiplication, and inverse), parity calculation (`gf4_parity`), linear combinations, and `encode_gf4_block`.
+* **`src/codec/mux.rs`**: Defines channels (`QuatChannel`), packet modes (`PacketMode`: `Raw`, `Fec`, `RleCompressed`), and `QuatMuxFrame` for multiplexing and unpacking frames.
+* **`src/reliability/fec.rs`**: Defines `QuatFecEncoder` for generating parity quats and checking/correcting errors across quaternary blocks.
+* **`src/reliability/arq.rs`**: Defines `ArqFrame`, `PendingEntry`, and `ReliableArqEngine` for sequence numbering, pending frame tracking, `ACK` handling, backoff, and retransmissions.
+* **`src/reliability/reliable.rs`**: Implements `ReliableUdpSocket` combining UDP transport with ARQ sequences, `ACK` handling, and retransmissions.
+* **`src/transport/socket.rs`**: Provides synchronous `QuatSocket` (TCP stream + `StreamDecoder`) and `QuatUdpSocket` (UDP send/receive of `QuatPacket` frames), plus async `AsyncQuatSocket` over `tokio` TCP streams.
+* **`src/transport/manager.rs`**: Defines `ConnectionCommand` and the async `ConnectionManager` actor managing connections (`Register`, `Unregister`, `SendTo`, `Broadcast`) over `tokio::sync::mpsc`.
+* **`src/transport/async_ext.rs`**: Provides async backpressure helpers (`bounded_command_channel`, `send_command_backpressured`) and `SharedBufferPool`.
+* **`src/runtime/errors.rs`**: Defines `NetworkError`, `Display` formatting, `std::error::Error`, and `From<std::io::Error>`.
+* **`src/runtime/pool.rs`**: Defines `BufferPool` and `PooledBuffer` with automatic pool return on `Drop` to reduce heap allocations.
+* **`src/runtime/hardening.rs`**: Defines safety limits (`MAX_SAFE_QUAT_COUNT`, `MAX_SAFE_FRAME_BYTES`), `CheckedFrameHeader`, and `parse_frame_safe` for panic-free header, bounds, and CRC32 checks.
+* **`src/runtime/metrics.rs`**: Defines `NetworkMetrics` with `AtomicU64` counters and `MetricsSnapshot` for thread-safe metrics collection.
+* **`src/runtime/observability.rs`**: Defines `ExtendedTelemetry` (retransmissions, dropped packets, pool hits/misses, RTT stats), `TelemetryReport`, and Prometheus / OpenMetrics export (`to_prometheus`).
+* **`tests/prop.rs`**: Contains property-based tests (`proptest`) for round-trip invariants (`pack`/`unpack`, RLE, `u32` serde, `Q4` packets, `StreamDecoder` chunks, `QuatMuxFrame`, `GF(4)` identities, and arbitrary bytes).
+* **`examples/*.rs`**: Contains standalone runnable examples with `println!` output (`basic_quat_packing.rs`, `mux_rle_fec.rs`, `stream_framing.rs`, `telemetry_and_pool.rs`) demonstrating practical usage.
+
+---
+
 ## Quickstart & Usage
 
 ### 1. Cargo.toml
@@ -101,13 +286,16 @@ Add `qnetwork` to your project dependencies:
 
 ```toml
 [dependencies]
-qnetwork = "0.7.0"
+qnetwork = "0.8.0"
 ```
 
 ### 2. Serialization and Packet Building
 
 ```rust
-use qnetwork::{NetworkError, QuatBuffer, QuatPacket, QuatSerde};
+use qnetwork::codec::packet::QuatPacket;
+use qnetwork::codec::quat::QuatBuffer;
+use qnetwork::codec::serde::QuatSerde;
+use qnetwork::runtime::errors::NetworkError;
 
 fn main() -> Result<(), NetworkError> {
     // Convert a u32 number into a QuatBuffer
@@ -132,7 +320,8 @@ fn main() -> Result<(), NetworkError> {
 ### 3. Stream Parsing over TCP Sockets
 
 ```rust
-use qnetwork::{QuatPacket, StreamDecoder};
+use qnetwork::codec::packet::QuatPacket;
+use qnetwork::codec::stream::StreamDecoder;
 
 fn process_incoming_data(decoder: &mut StreamDecoder, chunk: &[u8]) {
     // Feed raw socket chunks into the stream decoder
@@ -147,7 +336,7 @@ fn process_incoming_data(decoder: &mut StreamDecoder, chunk: &[u8]) {
 ### 4. Error Correction via FEC (Hamming 7,4)
 
 ```rust
-use qnetwork::{Quat, QuatBuffer};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
 
 fn main() {
     let mut buffer = QuatBuffer::new();
@@ -169,7 +358,8 @@ fn main() {
 ### 5. RLE Data Compression
 
 ```rust
-use qnetwork::{NetworkError, Quat, QuatBuffer};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::runtime::errors::NetworkError;
 
 fn main() -> Result<(), NetworkError> {
     let mut buffer = QuatBuffer::new();
@@ -192,7 +382,10 @@ fn main() -> Result<(), NetworkError> {
 ### 6. Fast UDP Communication
 
 ```rust
-use qnetwork::{NetworkError, Quat, QuatBuffer, QuatPacket, QuatUdpSocket};
+use qnetwork::codec::packet::QuatPacket;
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::runtime::errors::NetworkError;
+use qnetwork::transport::socket::QuatUdpSocket;
 
 fn main() -> Result<(), NetworkError> {
     // Bind UDP socket
@@ -214,7 +407,9 @@ fn main() -> Result<(), NetworkError> {
 ### 7. Mutex channel
 
 ```rust
-use qnetwork::{NetworkError, PacketMode, Quat, QuatBuffer, QuatChannel, QuatMuxFrame, QuatPacket};
+use qnetwork::codec::mux::{PacketMode, QuatChannel, QuatMuxFrame};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::runtime::errors::NetworkError;
 
 fn main() -> Result<(), NetworkError> {
     // 1. Data preparation
@@ -261,7 +456,10 @@ fn main() -> Result<(), NetworkError> {
 ### 8. High-Performance Buffer Pooling
 
 ```rust
-use qnetwork::pool::BufferPool;
+use qnetwork::codec::mux::{PacketMode, QuatChannel, QuatMuxFrame};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::runtime::errors::NetworkError;
+use qnetwork::runtime::pool::BufferPool;
 
 fn main() {
     // Create a buffer pool with capacity for 64 buffers of 1024 bytes each
@@ -281,8 +479,9 @@ fn main() {
 ### 9. Zero-Copy Packet Parsing
 
 ```rust
-use qnetwork::packet::{QuatPacket, QuatPacketRef, QuatBuffer};
-use qnetwork::errors::NetworkError;
+use qnetwork::codec::packet::{QuatPacket, QuatPacketRef};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::runtime::errors::NetworkError;
 
 fn main() -> Result<(), NetworkError> {
     let mut q_buf = QuatBuffer::new();
@@ -303,7 +502,10 @@ fn main() -> Result<(), NetworkError> {
 ### 10. Observability & Network Metrics
 
 ```rust
-use qnetwork::metrics::NetworkMetrics;
+use qnetwork::codec::packet::{QuatPacket, QuatPacketRef};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::runtime::errors::NetworkError;
+use qnetwork::runtime::metrics::NetworkMetrics;
 
 fn main() {
     let metrics = NetworkMetrics::new();
@@ -322,8 +524,8 @@ fn main() {
 
 ### 11. GF(4) Quaternary Algebra
 ```rust
-use qnetwork::gf4::{encode_gf4_block, gf4_parity, Gf4};
-use qnetwork::quat::{Quat, QuatBuffer};
+use qnetwork::codec::gf4::{encode_gf4_block, gf4_parity, Gf4};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
 
 fn main() {
     let prod = Gf4::new(Quat::Q2).mul(Gf4::new(Quat::Q3));
@@ -341,8 +543,9 @@ fn main() {
 
 ### 12. ARQ + FEC Reliable Transport
 ```rust
-use qnetwork::errors::NetworkError;
-use qnetwork::quat::{Quat, QuatBuffer};
+use qnetwork::codec::quat::{Quat, QuatBuffer};
+use qnetwork::reliability::arq::ReliableArqEngine;
+use qnetwork::runtime::errors::NetworkError;
 use std::time::Duration;
 
 fn main() -> Result<(), NetworkError> {
@@ -361,10 +564,12 @@ fn main() -> Result<(), NetworkError> {
 
 ### 13. Hardened Frame Parsing & Async Backpressure
 ```rust
-use qnetwork::async_ext::{bounded_command_channel, send_command_backpressured, SharedBufferPool};
-use qnetwork::errors::NetworkError;
-use qnetwork::hardening::parse_frame_safe;
-use qnetwork::manager::ConnectionCommand;
+use qnetwork::runtime::errors::NetworkError;
+use qnetwork::runtime::hardening::parse_frame_safe;
+use qnetwork::transport::async_ext::{
+    bounded_command_channel, send_command_backpressured, SharedBufferPool,
+};
+use qnetwork::transport::manager::ConnectionCommand;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 #[tokio::main]
@@ -384,8 +589,9 @@ async fn main() -> Result<(), NetworkError> {
 
 ### 14. Extended Telemetry & Prometheus Export
 ```rust
-use qnetwork::metrics::NetworkMetrics;
-use qnetwork::observability::ExtendedTelemetry;
+use qnetwork::runtime::metrics::NetworkMetrics;
+use qnetwork::runtime::observability::ExtendedTelemetry;
+
 
 fn main() {
     let metrics = NetworkMetrics::new();
@@ -531,6 +737,89 @@ int main(void) {
     printf("Unpacked %zu byte(s) back into 4 quats\n", written);
 
     qnet_handle_free(handle);
+    return 0;
+}
+```
+
+---
+
+```c
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+
+typedef enum {
+    QNET_STATUS_OK = 0,
+    QNET_STATUS_NULL_POINTER = -1,
+    QNET_STATUS_INVALID_QUAT = -2,
+    QNET_STATUS_BUFFER_TOO_SMALL = -3,
+    QNET_STATUS_INVALID_STREAM = -4,
+    QNET_STATUS_LENGTH_OVERFLOW = -5,
+    QNET_STATUS_INTERNAL_PANIC = -99
+} QNetStatus;
+
+typedef struct QNetQuatHandle QNetQuatHandle;
+
+extern QNetQuatHandle* qnet_handle_new(void);
+extern void qnet_handle_free(QNetQuatHandle* handle);
+extern QNetStatus qnet_handle_push_quat(QNetQuatHandle* handle, uint8_t val);
+extern QNetStatus qnet_handle_pack(
+    const QNetQuatHandle* handle,
+    uint8_t* out_buf,
+    size_t out_capacity,
+    size_t* out_written
+);
+extern QNetStatus qnet_handle_unpack(
+    QNetQuatHandle* handle,
+    const uint8_t* packed_ptr,
+    size_t packed_len,
+    size_t total_quats
+);
+
+int main(void) {
+    printf("=== qnetwork C FFI Example ===\n");
+
+    QNetQuatHandle* handle = qnet_handle_new();
+    if (!handle) {
+        fprintf(stderr, "[ERROR] Failed to create QNetQuatHandle\n");
+        return 1;
+    }
+
+    const uint8_t sample_quats[4] = {0, 1, 2, 3};
+    for (size_t i = 0; i < 4; ++i) {
+        QNetStatus st = qnet_handle_push_quat(handle, sample_quats[i]);
+        if (st != QNET_STATUS_OK) {
+            fprintf(stderr, "[ERROR] Push failed at index %zu with status %d\n", i, (int)st);
+            qnet_handle_free(handle);
+            return 1;
+        }
+    }
+    printf("[STEP 1] Pushed 4 quats (0, 1, 2, 3) into handle\n");
+
+    QNetStatus invalid_st = qnet_handle_push_quat(handle, 4);
+    printf("[STEP 2] Invalid quat test (val=4) returned status %d (expected %d)\n",
+           (int)invalid_st, (int)QNET_STATUS_INVALID_QUAT);
+
+    uint8_t packed[8] = {0};
+    size_t written = 0;
+    QNetStatus pack_st = qnet_handle_pack(handle, packed, sizeof(packed), &written);
+    if (pack_st != QNET_STATUS_OK) {
+        fprintf(stderr, "[ERROR] Pack failed with status %d\n", (int)pack_st);
+        qnet_handle_free(handle);
+        return 1;
+    }
+    printf("[STEP 3] Packed 4 quats into %zu byte(s): 0x%02X\n", written, packed[0]);
+
+    QNetStatus unpack_st = qnet_handle_unpack(handle, packed, written, 4);
+    if (unpack_st != QNET_STATUS_OK) {
+        fprintf(stderr, "[ERROR] Unpack failed with status %d\n", (int)unpack_st);
+        qnet_handle_free(handle);
+        return 1;
+    }
+    printf("[STEP 4] Unpacked %zu byte(s) back into 4 quats with status OK\n", written);
+
+    qnet_handle_free(handle);
+    printf("[DONE] Handle freed cleanly.\n");
     return 0;
 }
 ```

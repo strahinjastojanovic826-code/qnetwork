@@ -1,4 +1,4 @@
-use crate::quat::{Quat, QuatBuffer};
+use crate::codec::quat::{Quat, QuatBuffer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gf4(pub Quat);

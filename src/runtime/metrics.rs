@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Industrial-grade metrics collector for qnetwork
 pub struct NetworkMetrics {
@@ -47,6 +48,32 @@ impl NetworkMetrics {
         self.record_error();
     }
 
+    /// Records a sent quaternary packet and its quat count.
+    pub fn record_sent_packet(&self, quat_count: u64) {
+        self.record_packet_sent();
+        self.inc_quats_sent(quat_count);
+    }
+
+    /// Records a received quaternary packet and its quat count.
+    pub fn record_received_packet(&self, quat_count: u64) {
+        self.record_packet_received();
+        self.inc_quats_received(quat_count);
+    }
+
+    /// Records a network error and optionally forwards it to extended telemetry.
+    pub fn record_error_with_telemetry(
+        &self,
+        telemetry: Option<&Arc<crate::runtime::observability::ExtendedTelemetry>>,
+        dropped: bool,
+    ) {
+        self.record_error();
+        if let Some(ext) = telemetry {
+            if dropped {
+                ext.record_dropped_packet();
+            }
+        }
+    }
+
     /// Generates an immutable snapshot of current metrics for monitoring/logging
     pub fn snapshot(&self) -> MetricsSnapshot {
         MetricsSnapshot {
@@ -68,4 +95,10 @@ pub struct MetricsSnapshot {
     pub packets_received: u64,
     pub error_count: u64,
     pub crc_mismatches: u64,
+}
+
+impl Default for NetworkMetrics {
+    fn default() -> Self {
+        Self::new()
+    }
 }

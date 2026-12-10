@@ -1,6 +1,6 @@
-use crate::errors::NetworkError;
-use crate::manager::ConnectionCommand;
-use crate::pool::{BufferPool, PooledBuffer};
+use crate::runtime::errors::NetworkError;
+use crate::transport::manager::ConnectionCommand;
+use crate::runtime::pool::{BufferPool, PooledBuffer};
 use tokio::sync::mpsc;
 
 pub type BoundedCommandSender = mpsc::Sender<ConnectionCommand>;

@@ -1,30 +1,17 @@
-pub mod quat;
-pub mod serde;
-pub mod packet;
-pub mod stream;
-pub mod socket;
-pub mod mux;
-pub mod errors;
+pub mod codec;
 pub mod ffi;
-pub mod reliable;
-pub mod pool;
-pub mod manager;
-pub mod fec;
-pub mod metrics;
-pub mod gf4;
-pub mod arq;
-pub mod hardening;
-pub mod async_ext;
-pub mod observability;
+pub mod reliability;
+pub mod runtime;
+pub mod transport;
 
 // Re-exportovanje radi lakšeg korišćenja van biblioteke
-pub use quat::{Quat, QuatBuffer};
-pub use serde::QuatSerde;
-pub use packet::QuatPacket;
-pub use stream::StreamDecoder;
-pub use socket::{QuatSocket, QuatUdpSocket};
-pub use errors::NetworkError;
-pub use mux::{QuatChannel, PacketMode, QuatMuxFrame};
+pub use codec::quat::{Quat, QuatBuffer};
+pub use codec::serde::QuatSerde;
+pub use codec::packet::QuatPacket;
+pub use codec::stream::StreamDecoder;
+pub use transport::socket::{QuatSocket, QuatUdpSocket};
+pub use runtime::errors::NetworkError;
+pub use codec::mux::{QuatChannel, PacketMode, QuatMuxFrame};
 
 struct TestReport {
         name: &'static str,
@@ -36,20 +23,13 @@ struct TestReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::errors::NetworkError;
-    use crate::mux::{self, PacketMode, QuatChannel, QuatMuxFrame};
-    use crate::packet::QuatPacket;
-    use crate::quat::{Quat, QuatBuffer};
-    use crate::serde::QuatSerde;
-    use crate::stream::StreamDecoder;
+    use crate::runtime::errors::NetworkError;
+    use crate::codec::mux::{self, PacketMode, QuatChannel, QuatMuxFrame};
+    use crate::codec::packet::QuatPacket;
+    use crate::codec::quat::{Quat, QuatBuffer};
+    use crate::codec::serde::QuatSerde;
+    use crate::codec::stream::StreamDecoder;
     use std::time::Instant;
-
-    struct TestReport {
-        name: &'static str,
-        passed: bool,
-        duration_us: u128,
-        details: String,
-    }
 
     #[test]
     fn test_quat_serde_u32_benchmark() {
@@ -255,7 +235,7 @@ mod tests {
     #[test]
 fn test_socket_loopback_communication() {
     use std::thread;
-    use crate::socket::{QuatSocket, QuatUdpSocket};
+    use crate::transport::socket::{QuatSocket, QuatUdpSocket};
     
     // Možeš testirati bind i konekciju na lokalu
     let listener_addr = "127.0.0.1:8080";
@@ -266,7 +246,7 @@ fn test_socket_loopback_communication() {
    }
    #[test]
 fn test_buffer_pool_benchmark() {
-    use crate::pool::BufferPool;
+    use crate::runtime::pool::BufferPool;
     use std::time::Instant;
 
     let start = Instant::now();
@@ -280,7 +260,7 @@ fn test_buffer_pool_benchmark() {
 
 #[test]
 fn test_zero_copy_benchmark() {
-    use crate::packet::QuatPacketRef;
+    use crate::codec::packet::QuatPacketRef;
     use std::time::Instant;
 
     // Ručno kreiramo bajtove u testu da bi QuatPacketRef::parse uspešno prošao,
@@ -307,7 +287,7 @@ fn test_zero_copy_benchmark() {
 
 #[test]
 fn test_fec_gf4_benchmark() {
-    use crate::fec::QuatFecEncoder;
+    use crate::reliability::fec::QuatFecEncoder;
     use std::time::Instant;
 
     let start = Instant::now();
@@ -324,7 +304,7 @@ fn test_fec_gf4_benchmark() {
 
 #[test]
 fn test_metrics_benchmark() {
-    use crate::metrics::NetworkMetrics;
+    use crate::runtime::metrics::NetworkMetrics;
     use std::time::Instant;
 
     let start = Instant::now();
@@ -343,8 +323,8 @@ fn test_metrics_benchmark() {
 
 #[test]
 fn test_gf4_arithmetic_and_parity_benchmark() {
-    use crate::gf4::{encode_gf4_block, gf4_parity, Gf4};
-    use crate::quat::{Quat, QuatBuffer};
+    use crate::codec::gf4::{encode_gf4_block, gf4_parity, Gf4};
+    use crate::codec::quat::{Quat, QuatBuffer};
     use std::time::Instant;
 
     let start = Instant::now();
@@ -374,8 +354,8 @@ fn test_gf4_arithmetic_and_parity_benchmark() {
 
 #[test]
 fn test_arq_fec_retransmission_benchmark() {
-    use crate::arq::ReliableArqEngine;
-    use crate::quat::{Quat, QuatBuffer};
+    use crate::reliability::arq::ReliableArqEngine;
+    use crate::codec::quat::{Quat, QuatBuffer};
     use std::thread::sleep;
     use std::time::{Duration, Instant};
 
@@ -410,7 +390,7 @@ fn test_arq_fec_retransmission_benchmark() {
 
 #[test]
 fn test_hardening_frame_bounds_benchmark() {
-    use crate::hardening::{parse_frame_safe, MAX_SAFE_QUAT_COUNT};
+    use crate::runtime::hardening::{parse_frame_safe, MAX_SAFE_QUAT_COUNT};
     use std::time::Instant;
 
     let start = Instant::now();
@@ -431,8 +411,8 @@ fn test_hardening_frame_bounds_benchmark() {
 
 #[test]
 fn test_async_backpressure_and_pool_benchmark() {
-    use crate::async_ext::{bounded_command_channel, send_command_backpressured, SharedBufferPool};
-    use crate::manager::ConnectionCommand;
+    use crate::transport::async_ext::{bounded_command_channel, send_command_backpressured, SharedBufferPool};
+    use crate::transport::manager::ConnectionCommand;
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
     use std::time::Instant;
     use tokio::runtime::Runtime;
@@ -463,8 +443,8 @@ fn test_async_backpressure_and_pool_benchmark() {
 
 #[test]
 fn test_observability_prometheus_export_benchmark() {
-    use crate::metrics::NetworkMetrics;
-    use crate::observability::ExtendedTelemetry;
+    use crate::runtime::metrics::NetworkMetrics;
+    use crate::runtime::observability::ExtendedTelemetry;
     use std::time::Instant;
 
     let start = Instant::now();
@@ -527,6 +507,220 @@ fn test_c_abi_handle_lifecycle_benchmark() {
 
     let duration = start.elapsed().as_micros();
     println!("[BENCHMARK] test_c_abi_handle_lifecycle (1k ops) took {} us", duration);
+}
+
+#[test]
+fn test_rle_zero_count_and_empty_bounds_benchmark() {
+    use crate::codec::quat::{Quat, QuatBuffer};
+    use crate::runtime::errors::NetworkError;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let start = Instant::now();
+
+    let empty_buf = QuatBuffer::new();
+    let empty_rle = empty_buf.compress_rle();
+    assert!(empty_rle.is_empty());
+    let empty_decoded = QuatBuffer::decompress_rle(&empty_rle).expect("Empty RLE should decode");
+    assert!(empty_decoded.as_ref().is_empty());
+
+    // Zero run-length count must be rejected explicitly.
+    let zero_count_stream = [Quat::Q1 as u8, 0u8];
+    let err = QuatBuffer::decompress_rle(&zero_count_stream)
+        .expect_err("Zero RLE count must fail");
+    assert_eq!(err, NetworkError::InvalidRleStream);
+
+    // Odd byte length must be rejected.
+    let odd_stream = [Quat::Q2 as u8];
+    let odd_err = QuatBuffer::decompress_rle(&odd_stream)
+        .expect_err("Odd RLE length must fail");
+    assert_eq!(odd_err, NetworkError::InvalidRleStream);
+
+    let _ = black_box(&empty_decoded);
+    let duration_us = start.elapsed().as_micros();
+    println!(
+        "[BENCHMARK] test_rle_zero_count_and_empty_bounds took {} us",
+        duration_us
+    );
+}
+
+#[test]
+fn test_mux_fec_and_rle_roundtrip_benchmark() {
+    use crate::codec::mux::{PacketMode, QuatChannel, QuatMuxFrame};
+    use crate::codec::quat::{Quat, QuatBuffer};
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let start = Instant::now();
+
+    let mut raw = QuatBuffer::new();
+    for i in 0..64 {
+        let q = match i % 4 {
+            0 => Quat::Q0,
+            1 => Quat::Q1,
+            2 => Quat::Q2,
+            _ => Quat::Q3,
+        };
+        raw.push(q);
+    }
+
+    let fec_frame = QuatMuxFrame::create(QuatChannel::Data, PacketMode::Fec, &raw);
+    let (fec_chan, fec_mode, fec_out) = fec_frame.unpack().expect("FEC mux frame should unpack");
+    assert_eq!(fec_chan, QuatChannel::Data);
+    assert_eq!(fec_mode, PacketMode::Fec);
+    assert_eq!(fec_out.as_ref(), raw.as_ref());
+
+    let rle_frame = QuatMuxFrame::create(QuatChannel::Priority, PacketMode::RleCompressed, &raw);
+    let (rle_chan, rle_mode, rle_out) = rle_frame.unpack().expect("RLE mux frame should unpack");
+    assert_eq!(rle_chan, QuatChannel::Priority);
+    assert_eq!(rle_mode, PacketMode::RleCompressed);
+    assert_eq!(rle_out.as_ref(), raw.as_ref());
+
+    let _ = black_box((&fec_out, &rle_out));
+    let duration_us = start.elapsed().as_micros();
+    println!(
+        "[BENCHMARK] test_mux_fec_and_rle_roundtrip took {} us",
+        duration_us
+    );
+}
+
+#[test]
+fn test_hardening_crc_verification_benchmark() {
+    use crate::codec::packet::QuatPacket;
+    use crate::codec::quat::{Quat, QuatBuffer};
+    use crate::runtime::errors::NetworkError;
+    use crate::runtime::hardening::parse_frame_safe;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let start = Instant::now();
+
+    let mut buf = QuatBuffer::new();
+    buf.push(Quat::Q0);
+    buf.push(Quat::Q1);
+    buf.push(Quat::Q2);
+    buf.push(Quat::Q3);
+
+    let pkt = QuatPacket::new(buf);
+    let mut wire = pkt.serialize();
+
+    for _ in 0..5_000 {
+        let checked = parse_frame_safe(&wire).expect("Valid Q4 frame should pass CRC check");
+        assert_eq!(checked.quat_count, 4);
+        let _ = black_box(checked.crc32);
+    }
+
+    // Flip a bit in the CRC trailer (last byte) and verify ChecksumMismatch.
+    let last_idx = wire.len() - 1;
+    wire[last_idx] ^= 0x01;
+    let err = parse_frame_safe(&wire).expect_err("Corrupted CRC must be rejected");
+    assert_eq!(err, NetworkError::ChecksumMismatch);
+
+    let duration_us = start.elapsed().as_micros();
+    println!(
+        "[BENCHMARK] test_hardening_crc_verification (5k ops) took {} us",
+        duration_us
+    );
+}
+
+#[test]
+fn test_metrics_and_telemetry_hooks_benchmark() {
+    use crate::runtime::metrics::NetworkMetrics;
+    use crate::runtime::observability::ExtendedTelemetry;
+    use std::hint::black_box;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    let start = Instant::now();
+
+    let metrics = NetworkMetrics::new();
+    let telemetry = Arc::new(ExtendedTelemetry::new());
+
+    for i in 1..=1_000u64 {
+        metrics.record_sent_packet(4);
+        metrics.record_received_packet(4);
+        telemetry.record_rtt_micros_checked(i * 10);
+        telemetry.record_pool_access(i % 2 == 0);
+    }
+    metrics.record_error_with_telemetry(Some(&telemetry), true);
+
+    let snap = metrics.snapshot();
+    let report = telemetry.report(snap);
+
+    assert_eq!(snap.packets_sent, 1_000);
+    assert_eq!(snap.packets_received, 1_000);
+    assert_eq!(snap.quats_sent, 4_000);
+    assert_eq!(snap.quats_received, 4_000);
+    assert_eq!(snap.error_count, 1);
+    assert_eq!(report.dropped_packets, 1);
+    assert_eq!(report.pool_hits, 500);
+    assert_eq!(report.pool_misses, 500);
+
+    let _ = black_box(&report);
+    let duration_us = start.elapsed().as_micros();
+    println!(
+        "[BENCHMARK] test_metrics_and_telemetry_hooks took {} us",
+        duration_us
+    );
+}
+
+#[test]
+fn test_ergonomic_traits_and_ffi_safety_benchmark() {
+    use crate::codec::packet::QuatPacket;
+    use crate::codec::quat::{Quat, QuatBuffer};
+    use crate::ffi::{
+        qnet_handle_free, qnet_handle_new, qnet_handle_pack, qnet_handle_push_quat,
+        qnet_handle_unpack, QNetStatus,
+    };
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let start = Instant::now();
+
+    let mut qbuf: QuatBuffer = vec![Quat::Q0, Quat::Q1, Quat::Q2, Quat::Q3].into();
+    qbuf.as_mut()[0] = Quat::Q1;
+    let slice_view: &[Quat] = qbuf.as_ref();
+    assert_eq!(slice_view.len(), 4);
+
+    let pkt: QuatPacket = qbuf.into();
+    let serialized = pkt.serialize();
+    let deserialized = QuatPacket::try_from(serialized.as_slice())
+        .expect("TryFrom<&[u8]> should deserialize valid Q4 frame");
+    assert_eq!(deserialized.as_ref().len(), 4);
+
+    for _ in 0..500 {
+        // SAFETY: `qnet_handle_new` returns a heap-allocated `QNetQuatHandle` or null;
+        // `qnet_handle_free` is called once per non-null handle before the loop ends.
+        unsafe {
+            let handle = qnet_handle_new();
+            assert!(!handle.is_null());
+            assert_eq!(qnet_handle_push_quat(handle, 1), QNetStatus::Ok);
+            assert_eq!(qnet_handle_push_quat(handle, 2), QNetStatus::Ok);
+
+            let mut out = [0u8; 4];
+            let mut written: usize = 0;
+            assert_eq!(
+                qnet_handle_pack(handle, out.as_mut_ptr(), out.len(), &mut written),
+                QNetStatus::Ok
+            );
+            assert_eq!(written, 1);
+
+            let mut restored_written: usize = 0;
+            let _ = &mut restored_written;
+            assert_eq!(
+                qnet_handle_unpack(handle, out.as_ptr(), written, 2),
+                QNetStatus::Ok
+            );
+            qnet_handle_free(handle);
+        }
+    }
+
+    let _ = black_box(serialized.len());
+    let duration_us = start.elapsed().as_micros();
+    println!(
+        "[BENCHMARK] test_ergonomic_traits_and_ffi_safety took {} us",
+        duration_us
+    );
 }
 
 }

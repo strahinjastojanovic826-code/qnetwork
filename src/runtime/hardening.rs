@@ -1,4 +1,5 @@
-use crate::errors::NetworkError;
+use crate::runtime::errors::NetworkError;
+use crate::codec::packet::QuatPacket;
 
 pub const MAX_SAFE_QUAT_COUNT: usize = 1_048_576; // 1M quats (~256 KB packed)
 pub const MAX_SAFE_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
@@ -7,7 +8,7 @@ pub const MAX_SAFE_FRAME_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
 pub struct CheckedFrameHeader<'a> {
     pub quat_count: usize,
     pub payload_bytes: &'a [u8],
-    pub checksum: u32,
+    pub crc32: u32,
 }
 
 /// Safely parses a `Q4` wire frame without panicking on truncated or malicious input.
@@ -31,15 +32,14 @@ pub fn parse_frame_safe<'a>(bytes: &'a [u8]) -> Result<CheckedFrameHeader<'a>, N
         return Err(NetworkError::TotalLengthExceedsLimits);
     }
 
-    let payload_len = quat_count
+    let packed_len = quat_count
         .checked_add(3)
         .ok_or(NetworkError::OverflowPayloadCalculation)?
         / 4;
 
     let payload_end = 6usize
-        .checked_add(payload_len)
+        .checked_add(packed_len)
         .ok_or(NetworkError::TotalLengthExceedsLimits)?;
-
     let frame_end = payload_end
         .checked_add(4)
         .ok_or(NetworkError::TotalLengthExceedsLimits)?;
@@ -51,14 +51,19 @@ pub fn parse_frame_safe<'a>(bytes: &'a [u8]) -> Result<CheckedFrameHeader<'a>, N
         return Err(NetworkError::PackageSmallerThanHeader);
     }
 
-    let csum_bytes: [u8; 4] = bytes[payload_end..frame_end]
+    let crc_bytes: [u8; 4] = bytes[payload_end..frame_end]
         .try_into()
         .map_err(|_| NetworkError::PackageTooShort)?;
-    let checksum = u32::from_be_bytes(csum_bytes);
+    let crc32 = u32::from_be_bytes(crc_bytes);
+    let expected_crc = QuatPacket::calculate_crc32(&bytes[0..payload_end]);
+
+    if crc32 != expected_crc {
+        return Err(NetworkError::ChecksumMismatch);
+    }
 
     Ok(CheckedFrameHeader {
         quat_count,
         payload_bytes: &bytes[6..payload_end],
-        checksum,
+        crc32,
     })
 }

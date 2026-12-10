@@ -5,12 +5,11 @@
 //! references, and freed once via `quat_buffer_free`. The static string returned by
 //! `qnetwork_version` must not be freed.
 
-use crate::quat::{Quat, QuatBuffer};
+use crate::codec::quat::{Quat, QuatBuffer};
 use std::convert::TryFrom;
 use std::os::raw::c_char;
-use crate::errors::NetworkError;
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::slice;
+use crate::runtime::errors::NetworkError;
+use std::panic::catch_unwind;
 
 // Generiramo C-kompatibilne pokazivače/strukture
 #[repr(C)]
@@ -121,48 +120,31 @@ pub extern "C" fn qnet_handle_new() -> *mut QNetQuatHandle {
     .unwrap_or(std::ptr::null_mut())
 }
 
-/// Frees a handle previously created by `qnet_handle_new`. Safe on null pointer.
-///
-/// # Safety
-/// `handle` must either be null or a valid pointer returned by `qnet_handle_new`
-/// that has not already been freed.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn qnet_handle_free(handle: *mut QNetQuatHandle) {
-    if handle.is_null() {
-        return;
-    }
-    let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
-        drop(Box::from_raw(handle));
-    }));
-}
-
-/// Pushes a single quaternary value (`0..=3`) into the buffer.
-///
-/// # Safety
-/// `handle` must point to a live `QNetQuatHandle` allocated by `qnet_handle_new`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn qnet_handle_push_quat(handle: *mut QNetQuatHandle, val: u8) -> QNetStatus {
+pub unsafe extern "C" fn qnet_handle_push_quat(
+    handle: *mut QNetQuatHandle,
+    val: u8,
+) -> QNetStatus {
     if handle.is_null() {
         return QNetStatus::NullPointer;
     }
-    catch_unwind(AssertUnwindSafe(|| {
+
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let quat = match Quat::try_from(val) {
             Ok(q) => q,
             Err(_) => return QNetStatus::InvalidQuat,
         };
-        let h = unsafe { &mut *handle };
+
+        // SAFETY: `handle` was checked for null above and is guaranteed by the caller's
+        // safety contract to point to a live, properly aligned `QNetQuatHandle` allocated
+        // by `qnet_handle_new` with no concurrent mutable aliases.
+        let h: &mut QNetQuatHandle = unsafe { &mut *handle };
         h.inner.push(quat);
         QNetStatus::Ok
     }))
     .unwrap_or(QNetStatus::InternalPanic)
 }
 
-/// Packs quats (4 quats = 1 byte, 75% wire size reduction vs 1 byte per quat) into `out_buf`.
-/// Writes required or written byte count to `out_written`.
-///
-/// # Safety
-/// `handle`, `out_buf`, and `out_written` must be valid pointers, and `out_buf`
-/// must have capacity of at least `out_capacity` bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qnet_handle_pack(
     handle: *const QNetQuatHandle,
@@ -173,15 +155,24 @@ pub unsafe extern "C" fn qnet_handle_pack(
     if handle.is_null() || out_buf.is_null() || out_written.is_null() {
         return QNetStatus::NullPointer;
     }
-    catch_unwind(AssertUnwindSafe(|| {
-        let h = unsafe { &*handle };
+
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: `handle` is non-null and points to a valid initialized `QNetQuatHandle`
+        // for the duration of this call; no mutable reference to it exists concurrently.
+        let h: &QNetQuatHandle = unsafe { &*handle };
         let packed = h.inner.pack();
+
         if packed.len() > out_capacity {
+            // SAFETY: `out_written` is non-null and properly aligned for `usize` per caller contract.
             unsafe { *out_written = packed.len() };
             return QNetStatus::BufferTooSmall;
         }
+
+        // SAFETY: `packed.as_ptr()` is valid for `packed.len()` readable bytes; `out_buf` is
+        // non-null, properly aligned, and has capacity `>= packed.len()` without overlapping `packed`.
         unsafe {
             std::ptr::copy_nonoverlapping(packed.as_ptr(), out_buf, packed.len());
+            // SAFETY: `out_written` is non-null and aligned for writing `usize`.
             *out_written = packed.len();
         }
         QNetStatus::Ok
@@ -189,11 +180,32 @@ pub unsafe extern "C" fn qnet_handle_pack(
     .unwrap_or(QNetStatus::InternalPanic)
 }
 
-/// Unpacks `packed_len` bytes into `total_quats` quaternary values (`0..=3`).
+/// Frees a handle previously created by `qnet_handle_new`. Safe on null pointer.
 ///
 /// # Safety
-/// `handle` must point to a live `QNetQuatHandle`, and `packed_ptr` must be valid
-/// for reads of `packed_len` bytes.
+/// - `handle` must be either null or a non-null pointer originally returned by
+///   `qnet_handle_new` that has not yet been freed.
+/// - No other references or pointers to the pointee may be used after this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn qnet_handle_free(handle: *mut QNetQuatHandle) {
+    if handle.is_null() {
+        return;
+    }
+
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: `handle` is non-null and guaranteed by the caller's safety contract to have
+        // been allocated via `Box::into_raw(Box::new(QNetQuatHandle { ... }))` and not yet freed.
+        let boxed = unsafe { Box::from_raw(handle) };
+        drop(boxed);
+    }));
+}
+
+/// Unpacks `packed_len` wire bytes into `total_quats` quaternary values (`0..=3`).
+///
+/// # Safety
+/// - `handle` must point to a live, properly aligned `QNetQuatHandle`.
+/// - If `packed_len > 0`, `packed_ptr` must be non-null, properly aligned, and valid
+///   for reads of `packed_len` bytes for the duration of the call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn qnet_handle_unpack(
     handle: *mut QNetQuatHandle,
@@ -204,15 +216,21 @@ pub unsafe extern "C" fn qnet_handle_unpack(
     if handle.is_null() || (packed_len > 0 && packed_ptr.is_null()) {
         return QNetStatus::NullPointer;
     }
-    catch_unwind(AssertUnwindSafe(|| {
-        let slice = if packed_len == 0 {
+
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let slice: &[u8] = if packed_len == 0 {
             &[]
         } else {
-            unsafe { slice::from_raw_parts(packed_ptr, packed_len) }
+            // SAFETY: When `packed_len > 0`, `packed_ptr` is non-null and valid for `packed_len`
+            // readable bytes per caller contract, and is not mutated during this call.
+            unsafe { std::slice::from_raw_parts(packed_ptr, packed_len) }
         };
+
         match QuatBuffer::unpack(slice, total_quats) {
             Ok(buf) => {
-                let h = unsafe { &mut *handle };
+                // SAFETY: `handle` is non-null and points to a live `QNetQuatHandle` with no
+                // conflicting mutable references during `catch_unwind`.
+                let h: &mut QNetQuatHandle = unsafe { &mut *handle };
                 h.inner = buf;
                 QNetStatus::Ok
             }
